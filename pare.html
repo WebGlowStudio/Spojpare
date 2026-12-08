@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Spoji pare</title>
+<meta name="claude:search" content="Mobilna igra spajanja tri ista sa deset nivoa: menjaš mesta susednim pločicama sa kesama novca, zlatnicima, dijamantima, novčanicama, krunama i srcima da složiš tri ili više u nizu. Svaki nivo ima cilj u evrima i ograničenim brojem poteza, a između nivoa se pojavljuju afirmacije. Zlatno-roze sjaj na tamnoj vinskoj pozadini, u stilu Candy Crusha.">
+<style>
+html,body{margin:0;height:100%;background:radial-gradient(circle at 50% 20%,#4a1232,#1c0613 70%);color:#ffeef4;font-family:system-ui,-apple-system,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
+#wrap{display:flex;flex-direction:column;align-items:center;height:100%;padding-top:10px;box-sizing:border-box}
+#hud{width:100%;max-width:460px;padding:0 14px;box-sizing:border-box}
+.row{display:flex;justify-content:space-between;align-items:center;font-weight:800;font-size:16px}
+.gold{color:#ffcf6a;text-shadow:0 0 8px #ffb347}
+.rose{color:#ff8fb1;text-shadow:0 0 8px #ff5c93}
+#bar{height:14px;border-radius:10px;background:#3a0d26;border:1px solid #ff8fb155;margin:10px 0 4px;overflow:hidden}
+#fill{height:100%;width:0;background:linear-gradient(90deg,#ff8fb1,#ffcf6a);box-shadow:0 0 12px #ffcf6a;transition:width .4s}
+#goal{font-size:13px;text-align:center;opacity:.85;margin-bottom:10px}
+#board{position:relative;overflow:hidden;border-radius:18px;touch-action:none;box-shadow:0 0 0 2px #ff8fb144,0 0 30px #ff5c9333;background-color:#2b0a1d}
+.t{position:absolute;left:0;top:0;display:flex;align-items:center;justify-content:center;transition:transform .25s ease;border-radius:14px}
+.t span{display:block;transition:transform .22s,opacity .22s;filter:drop-shadow(0 0 5px rgba(255,190,120,.55))}
+.t.pop span{transform:scale(1.6);opacity:0}
+.t.sel{background:rgba(255,207,106,.18);box-shadow:inset 0 0 0 2px #ffcf6a}
+.t.hint span{animation:hint 0.8s ease-in-out infinite}
+@keyframes hint{50%{transform:scale(1.2)}}
+.fl{position:absolute;font-weight:900;font-size:20px;color:#ffcf6a;text-shadow:0 0 10px #ffb347,0 2px 0 #000;pointer-events:none;animation:up 1s ease-out forwards;transform:translate(-50%,-50%);white-space:nowrap}
+@keyframes up{to{margin-top:-50px;opacity:0}}
+#tip{font-size:13px;opacity:.7;margin-top:12px;text-align:center;padding:0 16px}
+#ov{position:fixed;inset:0;background:rgba(28,6,19,.92);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;box-sizing:border-box;z-index:5}
+#ov h1{color:#ffcf6a;text-shadow:0 0 16px #ffb347;margin:0 0 12px;font-size:30px}
+#ov p{max-width:340px;line-height:1.5;margin:6px 0;font-size:16px}
+#ov .af{color:#ff8fb1;text-shadow:0 0 10px #ff5c93;font-size:19px;font-style:italic;margin:16px 0}
+#ov button{margin-top:18px;background:linear-gradient(90deg,#ff8fb1,#ffcf6a);color:#2b0a1d;border:0;border-radius:30px;padding:14px 36px;font-size:18px;font-weight:800;box-shadow:0 0 22px #ff8fb1}
+.hidden{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="hud">
+    <div class="row"><span class="rose">Nivo <span id="lv">1</span>/10</span><span class="gold"><span id="tot">0</span> €</span><span>Potezi: <b id="mv">20</b></span></div>
+    <div id="bar"><div id="fill"></div></div>
+    <div id="goal">Cilj: <span id="ls">0</span> / <span id="tg">400</span> €</div>
+  </div>
+  <div id="board"></div>
+  <div id="tip">Prevuci pločicu ili dodirni dve susedne i složi 3 ista u nizu ✨</div>
+</div>
+<div id="ov"></div>
+<script>
+{
+const TYPES=['💰','🪙','💎','💵','👑','💖'];
+const C=7,R=8;
+const LEVELS=[{t:400,m:20},{t:600,m:20},{t:800,m:22},{t:1000,m:22},{t:1200,m:24},
+  {t:1400,m:24},{t:1600,m:25},{t:1800,m:26},{t:2000,m:27},{t:2300,m:28}];
+const AFF=[
+  "Novac mi dolazi lako i radosno.",
+  "Klijenti me pronalaze sami od sebe.",
+  "Svaki moj sajt sija i prodaje se.",
+  "Otvorena sam za obilje i ljubav.",
+  "WebGlow Studio raste iz dana u dan.",
+  "Moj talenat vredi i ljudi to rado plaćaju.",
+  "Svaki dan donosi novu priliku i novog klijenta.",
+  "Zaslužujem uspeh, mir i lepe stvari.",
+  "Novac teče ka meni lako i stalno.",
+  "Moj posao cveta, a ljubav me okružuje."
+];
+const board=document.getElementById('board'),ov=document.getElementById('ov');
+let S=50,grid=[],busy=false,sel=null,total=0,totalAtStart=0,ls=0,moves=20,lvl=0,hintT=null,hinted=[];
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const rnd=()=>Math.floor(Math.random()*TYPES.length);
+
+function place(o){
+  o.el.style.width=o.el.style.height=S+'px';
+  o.el.firstChild.style.fontSize=(S*0.62)+'px';
+  o.el.style.transform=`translate(${o.c*S}px,${o.r*S}px)`;
+}
+function mk(t,r,c){
+  const el=document.createElement('div');el.className='t';
+  const sp=document.createElement('span');sp.textContent=TYPES[t];el.appendChild(sp);
+  const o={t,el,r,c};board.appendChild(el);place(o);return o;
+}
+function setT(o,t){o.t=t;o.el.firstChild.textContent=TYPES[t]}
+function size(){
+  const w=Math.min(innerWidth-20,460),h=innerHeight-170;
+  S=Math.floor(Math.min(w/C,h/R));
+  board.style.width=C*S+'px';board.style.height=R*S+'px';
+  board.style.backgroundImage='conic-gradient(#ffffff0a 25%,transparent 0 50%,#ffffff0a 0 75%,transparent 0)';
+  board.style.backgroundSize=`${S*2}px ${S*2}px`;
+  grid.flat().forEach(o=>o&&place(o));
+}
+
+function matches(){
+  const groups=[];
+  for(let r=0;r<R;r++){let run=1;for(let c=1;c<=C;c++){
+    if(c<C&&grid[r][c].t===grid[r][c-1].t)run++;
+    else{if(run>=3){const g=[];for(let k=c-run;k<c;k++)g.push(grid[r][k]);groups.push(g)}run=1}}}
+  for(let c=0;c<C;c++){let run=1;for(let r=1;r<=R;r++){
+    if(r<R&&grid[r][c].t===grid[r-1][c].t)run++;
+    else{if(run>=3){const g=[];for(let k=r-run;k<r;k++)g.push(grid[k][c]);groups.push(g)}run=1}}}
+  const m=new Set();groups.forEach(g=>g.forEach(o=>m.add(o)));
+  return {m,groups};
+}
+function swapT(a,b){const t=a.t;a.t=b.t;b.t=t}
+function findMove(){
+  for(let r=0;r<R;r++)for(let c=0;c<C;c++)for(const [dr,dc] of [[0,1],[1,0]]){
+    const r2=r+dr,c2=c+dc;if(r2>=R||c2>=C)continue;
+    const a=grid[r][c],b=grid[r2][c2];swapT(a,b);const ok=matches().m.size>0;swapT(a,b);
+    if(ok)return [a,b];
+  }
+  return null;
+}
+function shuffle(){
+  let tries=0;
+  do{grid.flat().forEach(o=>o.t=rnd());tries++}while((matches().m.size||!findMove())&&tries<500);
+  grid.flat().forEach(o=>setT(o,o.t));
+  floatAt(C*S/2,R*S/2,'Mešam pločice ✨');
+}
+function fill(){
+  board.innerHTML='';grid=[];
+  for(let r=0;r<R;r++){grid.push([]);for(let c=0;c<C;c++){
+    let t;do{t=rnd()}while((c>=2&&grid[r][c-1].t===t&&grid[r][c-2].t===t)||(r>=2&&grid[r-1][c].t===t&&grid[r-2][c].t===t));
+    grid[r].push(mk(t,r,c));
+  }}
+  if(!findMove())shuffle();
+}
+
+function floatAt(x,y,text){
+  const f=document.createElement('div');f.className='fl';f.textContent=text;
+  f.style.left=Math.min(Math.max(x,70),C*S-70)+'px';f.style.top=y+'px';
+  board.appendChild(f);setTimeout(()=>f.remove(),1000);
+}
+
+function hud(){
+  const L=LEVELS[lvl];
+  document.getElementById('lv').textContent=lvl+1;
+  document.getElementById('tot').textContent=total;
+  document.getElementById('mv').textContent=moves;
+  document.getElementById('ls').textContent=Math.min(ls,L.t);
+  document.getElementById('tg').textContent=L.t;
+  document.getElementById('fill').style.width=Math.min(100,ls/L.t*100)+'%';
+}
+
+async function resolve(){
+  let combo=0;
+  while(true){
+    const {m,groups}=matches();if(!m.size)break;combo++;
+    let pts=m.size*10*combo;
+    groups.forEach(g=>{if(g.length>=4)pts+=g.length>=5?100:50});
+    ls+=pts;total+=pts;hud();
+    let sx=0,sy=0;m.forEach(o=>{sx+=o.c*S+S/2;sy+=o.r*S+S/2});
+    floatAt(sx/m.size,sy/m.size,'+'+pts+'€'+(combo>1?'  x'+combo+' 🔥':''));
+    m.forEach(o=>o.el.classList.add('pop'));
+    await wait(230);
+    m.forEach(o=>{o.el.remove();grid[o.r][o.c]=null});
+    for(let c=0;c<C;c++){
+      let w=R-1;
+      for(let r=R-1;r>=0;r--){if(grid[r][c]){const o=grid[r][c];grid[r][c]=null;grid[w][c]=o;o.r=w;w--}}
+      let n=0;
+      for(let r=w;r>=0;r--){n++;const o=mk(rnd(),-n,c);grid[r][c]=o;o.r=r}
+    }
+    void board.offsetWidth;
+    grid.flat().forEach(place);
+    await wait(320);
+  }
+  if(!findMove()){await wait(200);shuffle()}
+}
+
+function clearSel(){if(sel)sel.el.classList.remove('sel');sel=null}
+function swapCells(a,b){
+  grid[a.r][a.c]=b;grid[b.r][b.c]=a;
+  [a.r,b.r]=[b.r,a.r];[a.c,b.c]=[b.c,a.c];place(a);place(b);
+}
+async function trySwap(a,b){
+  if(busy||moves<=0)return;busy=true;clearSel();clearHint();
+  swapCells(a,b);await wait(250);
+  if(!matches().m.size){swapCells(a,b);await wait(250);busy=false;armHint();return}
+  moves--;hud();
+  await resolve();
+  busy=false;check();
+}
+function check(){
+  const L=LEVELS[lvl];
+  if(ls>=L.t){win();return}
+  if(moves<=0){lose();return}
+  armHint();
+}
+
+function clearHint(){clearTimeout(hintT);hinted.forEach(o=>o.el.classList.remove('hint'));hinted=[]}
+function armHint(){
+  clearHint();
+  hintT=setTimeout(()=>{if(busy)return;const mv=findMove();if(mv){hinted=mv;mv.forEach(o=>o.el.classList.add('hint'))}},7000);
+}
+
+// input
+function cellAt(e){
+  const b=board.getBoundingClientRect();
+  const c=Math.floor((e.clientX-b.left)/S),r=Math.floor((e.clientY-b.top)/S);
+  return r>=0&&r<R&&c>=0&&c<C?grid[r][c]:null;
+}
+let start=null;
+board.addEventListener('pointerdown',e=>{if(busy)return;const o=cellAt(e);if(o)start={x:e.clientX,y:e.clientY,o,moved:false}});
+addEventListener('pointermove',e=>{
+  if(!start||start.moved)return;
+  const dx=e.clientX-start.x,dy=e.clientY-start.y;
+  if(Math.max(Math.abs(dx),Math.abs(dy))>S*0.35){
+    start.moved=true;const o=start.o;let r=o.r,c=o.c;
+    if(Math.abs(dx)>Math.abs(dy))c+=Math.sign(dx);else r+=Math.sign(dy);
+    if(r>=0&&r<R&&c>=0&&c<C)trySwap(o,grid[r][c]);
+  }
+});
+addEventListener('pointerup',()=>{
+  if(!start)return;const s=start;start=null;if(s.moved||busy)return;
+  const o=s.o;
+  if(!sel){sel=o;o.el.classList.add('sel');return}
+  if(sel===o){clearSel();return}
+  if(Math.abs(sel.r-o.r)+Math.abs(sel.c-o.c)===1)trySwap(sel,o);
+  else{clearSel();sel=o;o.el.classList.add('sel')}
+});
+addEventListener('resize',size);
+
+// screens
+function show(html,btn,cb){
+  ov.innerHTML=html+'<button id="ob"></button>';
+  document.getElementById('ob').textContent=btn;
+  ov.classList.remove('hidden');
+  document.getElementById('ob').onclick=()=>{ov.classList.add('hidden');cb()};
+}
+function best(){try{return +localStorage.getItem('spojiBest')||0}catch(e){return 0}}
+function saveBest(){try{if(total>best())localStorage.setItem('spojiBest',total)}catch(e){}}
+function startLevel(){
+  ls=0;moves=LEVELS[lvl].m;totalAtStart=total;clearSel();fill();size();hud();armHint();
+}
+function win(){
+  clearHint();saveBest();
+  if(lvl===LEVELS.length-1){
+    show(`<h1>Pobeda! 👑</h1><p>Prošla si svih 10 nivoa!</p><p>Ukupno: <b class="gold">${total} €</b></p><p class="af">„Ja sam magnet za novac, klijente i ljubav.“ ✨</p>`,
+      'Igraj ponovo',()=>{lvl=0;total=0;startLevel()});
+    return;
+  }
+  show(`<h1>Nivo ${lvl+1} završen! 🎉</h1><p>Ostalo ti je ${moves} poteza.</p><p>Ukupno: <b class="gold">${total} €</b></p><p class="af">„${AFF[lvl]}“</p>`,
+    'Sledeći nivo ▶',()=>{lvl++;startLevel()});
+}
+function lose(){
+  clearHint();saveBest();
+  show(`<h1>Ponestalo poteza 😅</h1><p>Skupila si ${ls} od ${LEVELS[lvl].t} €. Fali još malo!</p>`,
+    'Probaj ponovo',()=>{total=totalAtStart;startLevel()});
+}
+
+startLevel();
+const b=best();
+show(`<h1>Spoji pare 💰</h1>
+<p>Zameni mesta dvema susednim pločicama i složi <b>3 ista u nizu</b>.</p>
+<p>Ako složiš 4 ili 5, dobijaš bonus, a lančane kombinacije 🔥 donose još više.</p>
+<p>Na svakom nivou treba da skupiš cilj u evrima pre nego što ti ponestane poteza. Ima 10 nivoa.</p>
+<p>Nema žurbe ni tajmera. Ako zastaneš, igra ti sama pokaže potez 😉</p>
+${b?`<p class="gold">Tvoj rekord: ${b} €</p>`:''}`,
+'Kreni ▶',()=>{armHint()});
+}
+</script>
+</body>
+</html>
